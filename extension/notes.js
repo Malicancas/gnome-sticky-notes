@@ -1072,29 +1072,28 @@ export class NoteBoard {
     }
 
     // Character offset of the line whose checkbox glyph is under the pointer,
-    // or -1. Pango indexes bytes, the note text counts characters.
+    // or -1. Uses Clutter.Text.position_to_coords so coordinates stay in
+    // logical actor space regardless of HiDPI resource scaling.
     _boxAt(view, event) {
         const [sx, sy] = event.get_coords();
         const [ok, x, y] = view.text.transform_stage_point(sx, sy);
         if (!ok)
             return -1;
-        const layout = view.text.get_layout();
-        const [ox, oy] = view.text.get_layout_offsets();
-        let bytes = 0;
         let chars = 0;
         for (const line of view.note.text.split('\n')) {
             const mark = lineMark(line);
             if (mark && mark.kind === 'check') {
-                const rect = layout.index_to_pos(bytes);
-                const left = ox + Math.min(rect.x, rect.x + rect.width) / Pango.SCALE;
-                const top = oy + rect.y / Pango.SCALE;
-                const width = Math.abs(rect.width) / Pango.SCALE;
-                const height = rect.height / Pango.SCALE;
-                if (x >= left - BOX_SLOP && x <= left + width + BOX_SLOP &&
-                    y >= top - BOX_SLOP && y < top + height + BOX_SLOP)
-                    return chars;
+                const [okStart, left, top, lineHeight] = view.text.position_to_coords(chars);
+                if (okStart) {
+                    const [okEnd, endX, endY] = view.text.position_to_coords(chars + mark.chars);
+                    const right = okEnd && Math.abs(endY - top) < lineHeight / 2
+                        ? Math.max(left + lineHeight * 0.85, endX)
+                        : left + lineHeight * 0.85;
+                    if (x >= left - BOX_SLOP && x <= right &&
+                        y >= top - BOX_SLOP && y < top + lineHeight + BOX_SLOP)
+                        return chars;
+                }
             }
-            bytes += utf8Length(line) + 1;
             chars += Array.from(line).length + 1;
         }
         return -1;
