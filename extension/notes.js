@@ -119,6 +119,13 @@ export class NoteBoard {
         this._desktop = new DesktopLayer();
         this._layer = this._desktop.actor;
         this._menuManager = new PopupMenu.PopupMenuManager(this._layer);
+        this._interfaceSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
+        this._interfaceSettings.connectObject(
+            'changed::font-name', () => {
+                if (this._ready)
+                    this._applyFont();
+            },
+            this);
 
         global.stage.connectObject(
             'captured-event', (_stage, event) => this._onCaptured(event),
@@ -157,6 +164,8 @@ export class NoteBoard {
         Main.overview.disconnectObject(this);
         Main.layoutManager.disconnectObject(this);
         global.workspace_manager.disconnectObject(this);
+        this._interfaceSettings?.disconnectObject(this);
+        this._interfaceSettings = null;
         for (const view of [...this._views.values()])
             this._drop(view);
         this._desktop.destroy();
@@ -193,6 +202,7 @@ export class NoteBoard {
             this._clampAll();
             for (const view of this._views.values())
                 this._place(view);
+            this._applyFont();
             if (this._focused)
                 this._orderNote(this._focused);
             this._applyVisibility();
@@ -604,7 +614,7 @@ export class NoteBoard {
             single_line_mode: false,
             line_wrap: true,
             line_wrap_mode: Pango.WrapMode.WORD_CHAR,
-            font_name: `Sans ${note.size}`,
+            font_name: this._noteFont(note.size),
             color: this._ink,
             cursor_color: this._ink,
             selection_color: this._select,
@@ -802,9 +812,29 @@ export class NoteBoard {
             : Clutter.CursorType.TEXT;
         view.text.cursor_type = cursor;
         view.frame.cursor_type = cursor;
-        view.text.font_name = `Sans ${normalizeSize(view.note.size)}`;
+        view.text.font_name = this._noteFont(view.note.size);
         this._showAttrs(view);
         this._syncRibbon(view);
+    }
+
+    _noteFont(size) {
+        const custom = !this._settings.get_boolean('use-system-font')
+            ? this._settings.get_string('font-name').trim()
+            : '';
+        const raw = custom || this._interfaceSettings?.get_string('font-name')?.trim() || '';
+        const desc = Pango.FontDescription.from_string(raw || 'Sans');
+        if (!desc.get_family())
+            desc.set_family('Sans');
+        desc.set_size(normalizeSize(size) * Pango.SCALE);
+        return desc.to_string();
+    }
+
+    _applyFont() {
+        for (const view of this._views.values()) {
+            view.text.font_name = this._noteFont(view.note.size);
+            view.text.queue_relayout();
+            this._fit(view);
+        }
     }
 
     _drop(view) {

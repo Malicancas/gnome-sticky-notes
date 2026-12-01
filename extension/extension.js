@@ -11,6 +11,8 @@ const BEHAVIOR_KEYS = [
     'stick',
     'sink-unfocused',
     'always-on-top',
+    'use-system-font',
+    'font-name',
     'note-width',
     'note-height',
     'max-width',

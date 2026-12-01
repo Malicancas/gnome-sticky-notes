@@ -3,6 +3,7 @@ import Gdk from 'gi://Gdk';
 import Gio from 'gi://Gio';
 import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk';
+import Pango from 'gi://Pango';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
@@ -40,6 +41,20 @@ export default class StickyNotesPreferences extends ExtensionPreferences {
             'Notes stay above application windows. A single note can be kept on top from its menu.',
         ));
         page.add(behavior);
+
+        const font = new Adw.PreferencesGroup({
+            title: 'Font',
+            description: 'Typeface used in notes. Each note keeps its own text size.',
+        });
+        font.add(switchRow(
+            settings,
+            'use-system-font',
+            'Use system font',
+            'Follow the GNOME desktop interface font',
+        ));
+        const fontRow = new FontRow(settings);
+        font.add(fontRow);
+        page.add(font);
 
         const size = new Adw.PreferencesGroup({
             title: 'New notes',
@@ -85,6 +100,7 @@ export default class StickyNotesPreferences extends ExtensionPreferences {
 
         window.add(page);
         window.connect('close-request', () => {
+            fontRow.disconnectSettings();
             for (const row of shortcutRows)
                 row.disconnectSettings();
             return false;
@@ -191,5 +207,73 @@ const ShortcutRow = GObject.registerClass(class ShortcutRow extends Adw.ActionRo
     _stop() {
         this._listening = false;
         this.subtitle = SHORTCUT_HINT;
+    }
+});
+
+const FontRow = GObject.registerClass(class FontRow extends Adw.ActionRow {
+    constructor(settings) {
+        super({
+            title: 'Custom font',
+            subtitle: 'Used when system font is turned off',
+        });
+        this._settings = settings;
+        this._interfaceSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
+        this._syncing = false;
+
+        this._button = new Gtk.FontDialogButton({
+            dialog: new Gtk.FontDialog({title: 'Choose Note Font'}),
+            level: Gtk.FontLevel.FACE,
+            valign: Gtk.Align.CENTER,
+        });
+        this.add_suffix(this._button);
+        this.activatable_widget = this._button;
+
+        settings.bind(
+            'use-system-font',
+            this,
+            'sensitive',
+            Gio.SettingsBindFlags.GET | Gio.SettingsBindFlags.INVERT_BOOLEAN,
+        );
+
+        this._syncFromSettings();
+        this._buttonNotifyId = this._button.connect('notify::font-desc', () => this._onFontChosen());
+        this._changedId = settings.connect('changed::font-name', () => this._syncFromSettings());
+        this._interfaceChangedId = this._interfaceSettings.connect(
+            'changed::font-name',
+            () => {
+                if (!this._settings.get_string('font-name').trim())
+                    this._syncFromSettings();
+            },
+        );
+    }
+
+    disconnectSettings() {
+        this._button.disconnect(this._buttonNotifyId);
+        this._settings.disconnect(this._changedId);
+        this._interfaceSettings.disconnect(this._interfaceChangedId);
+    }
+
+    _syncFromSettings() {
+        const raw = this._settings.get_string('font-name').trim()
+            || this._interfaceSettings.get_string('font-name').trim()
+            || 'Sans';
+        const desc = Pango.FontDescription.from_string(raw);
+        desc.unset_fields(Pango.FontMask.SIZE);
+        this._syncing = true;
+        this._button.font_desc = desc;
+        this._syncing = false;
+    }
+
+    _onFontChosen() {
+        if (this._syncing)
+            return;
+        const chosen = this._button.font_desc;
+        if (!chosen)
+            return;
+        const desc = chosen.copy();
+        desc.unset_fields(Pango.FontMask.SIZE);
+        const value = desc.to_string();
+        if (value && value !== this._settings.get_string('font-name'))
+            this._settings.set_string('font-name', value);
     }
 });
